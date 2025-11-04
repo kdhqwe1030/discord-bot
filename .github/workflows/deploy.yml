@@ -25,8 +25,13 @@ jobs:
             echo "📥 최신 코드 가져오는 중..."
             git fetch --all
             git reset --hard origin/main
+
             echo "📦 의존성 업데이트 중..."
             npm ci --omit=dev
+
+            echo "⚙️ 디스코드 명령어 동기화 중..."
+            node src/deploy-commands.js
+
             echo "♻️ PM2 재시작 중..."
             pm2 restart app || pm2 start src/index.js --name "app"
             echo "✅ 배포 완료!"
