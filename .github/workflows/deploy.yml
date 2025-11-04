@@ -1,0 +1,32 @@
+name: Deploy to EC2
+
+on:
+  pull_request:
+    types: [closed] # PR이 닫힐 때 실행
+    branches:
+      - main # main 브랜치 기준
+jobs:
+  deploy:
+    if: github.event.pull_request.merged == true # merge된 경우만 실행
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: ✅ Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🔑 Connect to EC2 & Deploy
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_KEY }}
+          script: |
+            cd /home/ec2-user/discord-bot
+            echo "📥 최신 코드 가져오는 중..."
+            git fetch --all
+            git reset --hard origin/main
+            echo "📦 의존성 업데이트 중..."
+            npm ci --omit=dev
+            echo "♻️ PM2 재시작 중..."
+            pm2 restart app || pm2 start src/index.js --name "app"
+            echo "✅ 배포 완료!"
