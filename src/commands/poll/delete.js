@@ -1,5 +1,10 @@
-import { SlashCommandBuilder, EmbedBuilder } from "discord.js";
-import { polls } from "../../state/polls.js";
+import {
+  SlashCommandBuilder,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+} from "discord.js";
+import { supabase } from "../../lib/supabaseClient.js";
 
 export default {
   data: new SlashCommandBuilder()
@@ -9,90 +14,94 @@ export default {
       opt
         .setName("id")
         .setDescription("삭제할 투표의 ID (poll-list에서 확인 가능)")
-        .setRequired(false)
+        .setRequired(true)
     ),
 
   async execute(interaction) {
     const id = interaction.options.getString("id");
 
-    const now = new Date();
-    const today = now.toDateString();
+    //Supabase에서 투표 데이터 조회
+    const { data: poll, error: pollError } = await supabase
+      .from("polls")
+      .select("*")
+      .eq("id", id)
+      .single();
 
-    // 오늘 기준 투표 필터링 (poll-list와 동일)
-    const todayPolls = [...polls.entries()].filter(([_, poll]) => {
-      const start = new Date(poll.message.createdTimestamp);
-      const end = new Date(poll.endTime);
-      const startStr = start.toDateString();
-      const endStr = end.toDateString();
-
-      return (
-        startStr === today || // 오늘 시작
-        (startStr !== today && endStr === today)
-      );
-    });
-
-    if (todayPolls.length === 0)
-      return interaction.reply({
-        content: "📭 오늘 열린 투표가 없습니다.",
-        ephemeral: true,
-      });
-
-    // ID 없고 여러 개면 안내
-    if (!id && todayPolls.length > 1) {
-      return interaction.reply({
-        content:
-          "⚠️ 오늘 열린 투표가 여러 개입니다.\n`/poll-list` 명령어로 ID를 확인한 뒤 `/poll-delete id:<투표ID>`로 삭제하세요.",
-        ephemeral: true,
-      });
-    }
-
-    // ID 없고 하나면 자동 선택
-    const [targetId, targetPoll] = id ? [id, polls.get(id)] : todayPolls[0];
-
-    if (!targetPoll) {
+    if (pollError || !poll) {
+      console.error("❌ Poll fetch error:", pollError);
       return interaction.reply({
         content: "❌ 해당 ID의 투표를 찾을 수 없습니다.",
-        ephemeral: true,
+        flags: 64, // ephemeral 대체
       });
     }
 
-    // 실제 삭제
-    polls.delete(targetId);
+    if (!poll.message_id || !poll.channel_id) {
+      return interaction.reply({
+        content: "⚠️ 이 투표는 메시지 정보가 없어 삭제할 수 없습니다.",
+        flags: 64,
+      });
+    }
 
-    // 메시지도 회색 처리 및 비활성화
+    //Supabase에서 삭제 (ON DELETE CASCADE 설정 시 자동 정리됨)
+    const { error: deleteError } = await supabase
+      .from("polls")
+      .delete()
+      .eq("id", id);
+
+    if (deleteError) {
+      console.error("❌ Poll delete error:", deleteError);
+      return interaction.reply({
+        content: "⚠️ 투표 삭제 중 오류가 발생했습니다.",
+        flags: 64,
+      });
+    }
+
+    //Discord 메시지 비활성화 (버튼 비활성화 + 회색 embed)
     try {
-      const disabledRow = targetPoll.message.components.map(
-        (row) => new EmbedBuilder()
-      );
-      const disabledButtons = targetPoll.message.components[0].components.map(
-        (btn) => ({
-          ...btn,
-          disabled: true,
-        })
+      // ✅ 문자열 캐스팅을 확실히 적용
+      const channel = await interaction.client.channels
+        .fetch(String(poll.channel_id))
+        .catch(() => null);
+
+      if (!channel)
+        return interaction.reply({
+          content:
+            "⚠️ 채널을 찾을 수 없습니다. (이미 삭제된 채널일 수 있습니다)",
+          flags: 64,
+        });
+
+      const message = await channel.messages
+        .fetch(String(poll.message_id))
+        .catch(() => null);
+
+      if (!message)
+        return interaction.reply({
+          content:
+            "⚠️ 메시지를 찾을 수 없습니다. (이미 삭제된 메시지일 수 있습니다)",
+          flags: 64,
+        });
+
+      const disabledRow = new ActionRowBuilder().addComponents(
+        message.components[0].components.map((btn) =>
+          ButtonBuilder.from(btn).setDisabled(true)
+        )
       );
 
       const embed = new EmbedBuilder()
         .setTitle("🗑️ 투표가 삭제되었습니다")
         .setColor(0x808080)
-        .setDescription(`삭제된 투표: **${targetPoll.question}**`)
+        .setDescription(`삭제된 투표: **${poll.title}**`)
         .setFooter({ text: `요청자: ${interaction.user.displayName}` });
 
-      await targetPoll.message.edit({
-        embeds: [embed],
-        components: [
-          {
-            type: 1,
-            components: disabledButtons,
-          },
-        ],
-      });
+      await message.edit({ embeds: [embed], components: [disabledRow] });
     } catch (err) {
-      console.warn("⚠️ 메시지 업데이트 실패 (이미 삭제됐을 수 있음)");
+      console.warn("⚠️ 메시지 업데이트 실패 (이미 삭제됐을 수 있음)", err);
     }
 
+    //삭제 완료 알림
     await interaction.reply({
-      content: `✅ **${targetPoll.question}** 투표를 삭제했습니다.`,
-      ephemeral: true,
+      content: `✅ **${poll.title}** 투표를 삭제했습니다.`,
+      flags: 64,
     });
   },
 };
