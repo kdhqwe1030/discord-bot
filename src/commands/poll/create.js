@@ -6,7 +6,8 @@ import {
   ButtonStyle,
 } from "discord.js";
 import { parseDuration } from "../../utils/parseDuration.js";
-import { polls } from "../../state/polls.js";
+import { supabase } from "../../lib/supabaseClient.js";
+import { v4 as uuidv4 } from "uuid";
 
 export default {
   data: new SlashCommandBuilder()
@@ -24,40 +25,93 @@ export default {
     .addStringOption((opt) =>
       opt
         .setName("duration")
-        .setDescription("투표 유지 시간 (예: 5m, 10m, 1h)")
+        .setDescription("투표 유지 시간 (예: 5m, 10m, 1h, 10h)")
         .setRequired(false)
     ),
 
   async execute(interaction) {
     const question = interaction.options.getString("question");
     const optionsInput = interaction.options.getString("options");
-    const durationInput = interaction.options.getString("duration") || "5m";
+    const durationInput = interaction.options.getString("duration") || "3h";
     const durationMs = parseDuration(durationInput);
 
     const optionLabels = optionsInput.split(",").map((o) => o.trim());
-    const pollOptions = {};
-    const buttons = [];
+    const endTime = new Date(Date.now() + durationMs);
 
-    optionLabels.forEach((label, i) => {
-      const id = `opt_${i}`;
-      pollOptions[id] = { label, voters: new Set() };
-      const buttonStyles = [
-        ButtonStyle.Primary,
-        ButtonStyle.Danger,
-        ButtonStyle.Success,
-        ButtonStyle.Secondary,
-      ];
-      buttons.push(
-        new ButtonBuilder()
-          .setCustomId(id)
-          .setLabel(label)
-          .setStyle(buttonStyles[i % buttonStyles.length])
-      );
-    });
+    // 서버/채널 정보
+    const guildId = interaction.guild.id;
+    const guildName = interaction.guild.name;
+    const channelId = interaction.channel.id;
+    const channelName = interaction.channel.name;
+
+    // 길드/채널 저장 (없으면 생성)
+    await supabase.from("guilds").upsert([{ id: guildId, name: guildName }]);
+    await supabase
+      .from("channels")
+      .upsert([{ id: channelId, guild_id: guildId, name: channelName }]);
+
+    // Poll 생성
+    const { data: pollData, error: pollError } = await supabase
+      .from("polls")
+      .insert([
+        {
+          channel_id: channelId,
+          guild_id: guildId,
+          title: question,
+          created_by: interaction.user.id,
+          end_time: endTime.toISOString(),
+        },
+      ])
+      .select()
+      .single();
+
+    if (pollError) {
+      console.error("❌ Poll insert error:", pollError);
+      await interaction.reply({
+        content: "⚠️ 투표 생성 중 오류가 발생했습니다.",
+        flags: 64, // deprecated된 ephemeral 대체
+      });
+      return;
+    }
+
+    // Poll Option 생성
+    const pollId = pollData.id;
+    const optionsToInsert = optionLabels.map((label) => ({
+      id: uuidv4(),
+      poll_id: pollId,
+      label,
+    }));
+
+    const { error: optionError } = await supabase
+      .from("poll_options")
+      .insert(optionsToInsert);
+
+    if (optionError) {
+      console.error("❌ Poll options insert error:", optionError);
+      await interaction.reply({
+        content: "⚠️ 투표 항목 생성 중 오류가 발생했습니다.",
+        flags: 64,
+      });
+      return;
+    }
+
+    // Embed & 버튼 생성
+    const buttons = optionsToInsert.map((opt, i) =>
+      new ButtonBuilder()
+        .setCustomId(opt.id)
+        .setLabel(opt.label)
+        .setStyle(
+          [
+            ButtonStyle.Primary,
+            ButtonStyle.Danger,
+            ButtonStyle.Success,
+            ButtonStyle.Secondary,
+          ][i % 4]
+        )
+    );
 
     const row = new ActionRowBuilder().addComponents(buttons);
-    const endTime = Date.now() + durationMs;
-    const endTimeString = new Date(endTime).toLocaleTimeString("ko-KR", {
+    const endTimeString = endTime.toLocaleTimeString("ko-KR", {
       hour: "2-digit",
       minute: "2-digit",
     });
@@ -71,41 +125,36 @@ export default {
       .setColor(0x5865f2)
       .setDescription(
         `⏰ **투표 종료 예정:** ${endTimeString}\n\n버튼을 눌러 투표하세요!`
-      )
-      .setTimestamp();
+      );
 
-    await interaction.reply({
+    // ✅ 메시지 전송 후 message.id 저장
+    const message = await interaction.reply({
       embeds: [embed],
       components: [row],
+      fetchReply: true,
     });
-    const message = await interaction.fetchReply();
 
-    // 저장
-    polls.set(message.id, {
-      question,
-      options: pollOptions,
-      endTime,
-      active: true,
-      message,
-    });
+    await supabase
+      .from("polls")
+      .update({ message_id: message.id })
+      .eq("id", pollId);
 
     // 자동 종료 예약
     setTimeout(async () => {
-      const poll = polls.get(message.id);
-      if (!poll || !poll.active) return;
-
-      poll.active = false;
       const disabledRow = new ActionRowBuilder().addComponents(
-        message.components[0].components.map((btn) =>
-          ButtonBuilder.from(btn).setDisabled(true)
-        )
+        row.components.map((btn) => ButtonBuilder.from(btn).setDisabled(true))
       );
 
-      const closedEmbed = EmbedBuilder.from(message.embeds[0])
+      const closedEmbed = EmbedBuilder.from(embed)
         .setColor(0x808080)
-        .setFooter({ text: `🛑 투표가 종료되었습니다.` });
+        .setFooter({ text: "🛑 투표가 종료되었습니다." });
 
       await message.edit({ embeds: [closedEmbed], components: [disabledRow] });
+
+      await supabase
+        .from("polls")
+        .update({ is_active: false })
+        .eq("id", pollId);
     }, durationMs);
   },
 };
