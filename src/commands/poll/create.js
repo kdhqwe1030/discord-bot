@@ -32,7 +32,7 @@ export default {
   async execute(interaction) {
     const question = interaction.options.getString("question");
     const optionsInput = interaction.options.getString("options");
-    const durationInput = interaction.options.getString("duration") || "3h";
+    const durationInput = interaction.options.getString("duration") || "12h";
     const durationMs = parseDuration(durationInput);
 
     const optionLabels = optionsInput.split(",").map((o) => o.trim());
