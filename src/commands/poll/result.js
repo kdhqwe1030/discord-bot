@@ -78,27 +78,65 @@ export default {
       });
     }
 
-    // 현재는 vote 테이블이 없으므로 임시로 모두 0표 처리
+    // votes 테이블에서 실제 투표 데이터 가져오기
+    const { data: votes, error: votesError } = await supabase
+      .from("votes")
+      .select("option_id, user_id, user_name")
+      .eq("poll_id", targetPoll.id);
+
+    if (votesError) {
+      console.error("❌ Votes fetch error:", votesError);
+      return interaction.reply({
+        content: "⚠️  투표 결과를 불러오는 중 오류가 발생했습니다.",
+        ephemeral: true,
+      });
+    }
+
+    const totalVotes = votes.length;
+
+    // 옵션별로 투표자 묶기
+    const groupedVotes = {};
+    for (const opt of options) {
+      groupedVotes[opt.id] = [];
+    }
+
+    for (const v of votes) {
+      if (!groupedVotes[v.option_id]) groupedVotes[v.option_id] = [];
+      groupedVotes[v.option_id].push(v);
+    }
+
+    // 인원 + 이름 리스트 구성
     const resultText = options
       .map((opt) => {
-        const percent = 0; // 나중에 votes 테이블 생기면 실제 계산 가능
-        const bar = "⬜".repeat(10);
-        return `**${opt.label} (0명 / 0%)**\n${bar}\n👥 -`;
+        const voters = groupedVotes[opt.id] || [];
+        const count = voters.length;
+        const percent = totalVotes ? Math.round((count / totalVotes) * 100) : 0;
+        const filled = Math.round(percent / 10);
+        const bar = "🟩".repeat(filled) + "⬜".repeat(10 - filled);
+
+        const names =
+          voters.length > 0
+            ? voters.map((v) => v.user_name || "Unknown").join(", ")
+            : "-";
+
+        return `**${opt.label} (${count}명 / ${percent}%)**\n${bar}\n👥 ${names}`;
       })
       .join("\n\n");
+
+    const endTimeString = new Date(targetPoll.end_time).toLocaleTimeString(
+      "ko-KR",
+      {
+        hour: "2-digit",
+        minute: "2-digit",
+      }
+    );
 
     const embed = new EmbedBuilder()
       .setTitle("🗳️ " + targetPoll.title)
       .setColor(0x5865f2)
       .setDescription(resultText)
       .setFooter({
-        text: `종료 예정: ${new Date(targetPoll.end_time).toLocaleTimeString(
-          "ko-KR",
-          {
-            hour: "2-digit",
-            minute: "2-digit",
-          }
-        )}`,
+        text: `⏰ 투표 종료 예정: ${endTimeString}\n총 ${totalVotes}명 참여`,
       });
 
     await interaction.reply({ embeds: [embed] });
