@@ -204,6 +204,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
       });
 
     await interaction.message.edit({ embeds: [embed] });
+
+    await interaction.followUp({
+      content: "✅ 투표가 반영되었습니다!",
+      ephemeral: true,
+    });
   }
 });
 
