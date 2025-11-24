@@ -20,6 +20,8 @@ export default {
   async execute(interaction) {
     const id = interaction.options.getString("id");
 
+    await interaction.deferReply({ ephemeral: true }); // 먼저 에페멀로 대기 응답
+
     //Supabase에서 투표 데이터 조회
     const { data: poll, error: pollError } = await supabase
       .from("polls")
@@ -29,14 +31,14 @@ export default {
 
     if (pollError || !poll) {
       console.error("❌ Poll fetch error:", pollError);
-      return interaction.reply({
+      return interaction.editReply({
         content: "❌ 해당 ID의 투표를 찾을 수 없습니다.",
         flags: 64, // ephemeral 대체
       });
     }
 
     if (!poll.message_id || !poll.channel_id) {
-      return interaction.reply({
+      return interaction.editReply({
         content: "⚠️ 이 투표는 메시지 정보가 없어 삭제할 수 없습니다.",
         flags: 64,
       });
@@ -50,7 +52,7 @@ export default {
 
     if (deleteError) {
       console.error("❌ Poll delete error:", deleteError);
-      return interaction.reply({
+      return interaction.editReply({
         content: "⚠️ 투표 삭제 중 오류가 발생했습니다.",
         flags: 64,
       });
@@ -64,7 +66,7 @@ export default {
         .catch(() => null);
 
       if (!channel)
-        return interaction.reply({
+        return interaction.editReply({
           content:
             "⚠️ 채널을 찾을 수 없습니다. (이미 삭제된 채널일 수 있습니다)",
           flags: 64,
@@ -75,7 +77,7 @@ export default {
         .catch(() => null);
 
       if (!message)
-        return interaction.reply({
+        return interaction.editReply({
           content:
             "⚠️ 메시지를 찾을 수 없습니다. (이미 삭제된 메시지일 수 있습니다)",
           flags: 64,
@@ -99,7 +101,7 @@ export default {
     }
 
     //삭제 완료 알림
-    await interaction.reply({
+    await interaction.editReply({
       content: `✅ **${poll.title}** 투표를 삭제했습니다.`,
       flags: 64,
     });

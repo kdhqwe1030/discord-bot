@@ -36,6 +36,8 @@ export default {
       });
     }
 
+    await interaction.deferReply({ ephemeral: true });
+
     //Supabase에서 투표 조회
     const { data: poll, error: pollError } = await supabase
       .from("polls")
@@ -45,14 +47,14 @@ export default {
 
     if (pollError || !poll) {
       console.error("❌ Poll fetch error:", pollError);
-      return interaction.reply({
+      return interaction.editReply({
         content: "❌ 해당 ID의 투표를 찾을 수 없습니다.",
         flags: 64,
       });
     }
 
     if (!poll.guild_id || !poll.channel_id || !poll.message_id) {
-      return interaction.reply({
+      return interaction.editReply({
         content: "⚠️ 투표 메시지 정보가 불완전하여 수정할 수 없습니다.",
         flags: 64,
       });
@@ -67,7 +69,7 @@ export default {
 
     if (updateError) {
       console.error("❌ Poll update error:", updateError);
-      return interaction.reply({
+      return interaction.editReply({
         content: "⚠️ 종료 시간 수정 중 오류가 발생했습니다.",
         flags: 64,
       });
@@ -79,7 +81,7 @@ export default {
         .fetch(String(poll.guild_id))
         .catch(() => null);
       if (!guild)
-        return interaction.reply({
+        return interaction.editReply({
           content: "⚠️ 서버(guild)를 찾을 수 없습니다.",
           flags: 64,
         });
@@ -88,7 +90,7 @@ export default {
         .fetch(String(poll.channel_id))
         .catch(() => null);
       if (!channel)
-        return interaction.reply({
+        return interaction.editReply({
           content: "⚠️ 채널을 찾을 수 없습니다.",
           flags: 64,
         });
@@ -97,7 +99,7 @@ export default {
         .fetch(String(poll.message_id))
         .catch(() => null);
       if (!message)
-        return interaction.reply({
+        return interaction.editReply({
           content: "⚠️ 메시지를 찾을 수 없습니다.",
           flags: 64,
         });
@@ -128,7 +130,7 @@ export default {
       minute: "2-digit",
     });
 
-    await interaction.reply({
+    await interaction.editReply({
       content: `✅ **${poll.title}** 투표의 종료 시간을 ${durationInput} 후 (${endTimeString})로 수정했습니다.`,
       flags: 64,
     });
