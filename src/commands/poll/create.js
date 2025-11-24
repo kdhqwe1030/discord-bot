@@ -30,6 +30,8 @@ export default {
     ),
 
   async execute(interaction) {
+    await interaction.deferReply();
+
     const question = interaction.options.getString("question");
     const optionsInput = interaction.options.getString("options");
     const durationInput = interaction.options.getString("duration") || "12h";
@@ -67,7 +69,7 @@ export default {
 
     if (pollError) {
       console.error("❌ Poll insert error:", pollError);
-      await interaction.reply({
+      await interaction.editReply({
         content: "⚠️ 투표 생성 중 오류가 발생했습니다.",
         flags: 64, // deprecated된 ephemeral 대체
       });
@@ -88,7 +90,7 @@ export default {
 
     if (optionError) {
       console.error("❌ Poll options insert error:", optionError);
-      await interaction.reply({
+      await interaction.editReply({
         content: "⚠️ 투표 항목 생성 중 오류가 발생했습니다.",
         flags: 64,
       });
@@ -128,10 +130,10 @@ export default {
       );
 
     // ✅ 메시지 전송 후 message.id 저장
-    const message = await interaction.reply({
+    const message = await interaction.editReply({
       embeds: [embed],
       components: [row],
-      fetchReply: true,
+      fetcheditReply: true,
     });
 
     await supabase

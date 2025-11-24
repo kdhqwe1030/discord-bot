@@ -59,9 +59,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const errorMsg = "⚠️ 명령어 실행 중 오류가 발생했습니다.";
 
       if (interaction.replied || interaction.deferred) {
-        await interaction.followUp({ content: errorMsg, flags: 64 });
+        await interaction.followUp({ content: errorMsg, ephemeral: true });
       } else {
-        await interaction.reply({ content: errorMsg, flags: 64 });
+        await interaction.reply({ content: errorMsg, ephemeral: true });
       }
     }
   }
@@ -71,7 +71,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const selectedOptionId = interaction.customId;
     const messageId = interaction.message.id;
 
-    //투표 정보 조회
+    // ✅ 1) 가장 먼저 상호작용을 인정해 두기 (3초 제한 방어)
+    await interaction.deferUpdate(); // 메시지는 그대로 두고 "알았어"만 보냄
+
+    // 투표 정보 조회
     const { data: poll, error: pollError } = await supabase
       .from("polls")
       .select("id, title, is_active, end_time")
@@ -80,18 +83,20 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (pollError || !poll) {
       console.error("❌ Poll fetch error:", pollError);
-      return interaction.reply({
+      await interaction.followUp({
         content: "⚠️ 투표 정보를 찾을 수 없습니다.",
-        flags: 64,
+        ephemeral: true,
       });
+      return;
     }
 
     // 종료된 투표인지 확인
     if (!poll.is_active) {
-      return interaction.reply({
+      await interaction.followUp({
         content: "🛑 이 투표는 이미 종료되었습니다.",
-        flags: 64,
+        ephemeral: true,
       });
+      return;
     }
 
     // 선택된 항목 조회
@@ -103,10 +108,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (optionError || !option) {
       console.error("❌ Option fetch error:", optionError);
-      return interaction.reply({
+      await interaction.followUp({
         content: "⚠️ 유효하지 않은 투표 항목입니다.",
-        flags: 64,
+        ephemeral: true,
       });
+      return;
     }
 
     // 기존 투표 삭제 후 새 투표 추가
@@ -127,10 +133,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (voteError) {
       console.error("❌ Vote insert error:", voteError);
-      return interaction.reply({
+      await interaction.followUp({
         content: "⚠️ 투표 처리 중 오류가 발생했습니다.",
-        flags: 64,
+        ephemeral: true,
       });
+      return;
     }
 
     // 전체 투표 현황 조회
@@ -141,10 +148,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (allVotesError) {
       console.error("❌ Votes fetch error:", allVotesError);
-      return interaction.reply({
+      await interaction.followUp({
         content: "⚠️ 결과 집계 중 오류가 발생했습니다.",
-        flags: 64,
+        ephemeral: true,
       });
+      return;
     }
 
     // 옵션 목록 조회
@@ -153,7 +161,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       .select("id, label")
       .eq("poll_id", poll.id);
 
-    //옵션별 투표자 목록 구성
+    // 옵션별 투표자 목록 구성
     const groupedVotes = {};
     for (const opt of options) groupedVotes[opt.id] = [];
 
@@ -164,25 +172,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       });
     }
 
-    // 참여자 이름을 Discord에서 조회
-    const fetchUsernames = async (userIds, guild) => {
-      const results = await Promise.all(
-        userIds.map(async (id) => {
-          try {
-            const member = await guild.members.fetch(id).catch(() => null);
-            if (member) return member.displayName || member.user.username;
-
-            const user = await client.users.fetch(id).catch(() => null);
-            return user?.username || "Unknown";
-          } catch {
-            return "Unknown";
-          }
-        })
-      );
-      return results;
-    };
-
-    //임베드 구성
+    // 임베드 구성
     const totalVotes = allVotes.length;
     const parts = [];
 
@@ -192,7 +182,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const percent = totalVotes ? Math.round((count / totalVotes) * 100) : 0;
       const bar = "🟩".repeat(percent / 10) + "⬜".repeat(10 - percent / 10);
 
-      // 참여자 이름 조회
       const voterNames = voters.map((v) => v.name || "Unknown");
       const voterList = voterNames.length ? voterNames.join(", ") : "-";
 
@@ -200,6 +189,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         `**${opt.label} (${count}명 / ${percent}%)**\n${bar}\n👥 ${voterList}`
       );
     }
+
     const endTimeString = new Date(poll.end_time).toLocaleTimeString("ko-KR", {
       hour: "2-digit",
       minute: "2-digit",
@@ -213,8 +203,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
         text: `\n\n⏰ 투표 종료 예정: ${endTimeString}\n총 ${totalVotes}명 참여`,
       });
 
-    // 메시지 업데이트
-    await interaction.update({ embeds: [embed] });
+    await interaction.message.edit({ embeds: [embed] });
+
+    await interaction.followUp({
+      content: "✅ 투표가 반영되었습니다!",
+      ephemeral: true,
+    });
   }
 });
 
